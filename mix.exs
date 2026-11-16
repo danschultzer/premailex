@@ -34,8 +34,6 @@ defmodule Premailex.Mixfile do
       {:floki, "~> 0.24", optional: true},
       {:lazy_html, "~> 0.1.11", optional: true},
       {:meeseeks, "~> 0.11", optional: true},
-      {:certifi, ">= 0.0.0", optional: true},
-      {:ssl_verify_fun, ">= 0.0.0", optional: true},
 
       # Development and test
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false},

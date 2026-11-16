@@ -32,13 +32,25 @@ defmodule PremailexTest do
       assert parsed =~ "<link href"
     end
 
+    test "when external style is relative URL" do
+      TestServer.HTTP.stop()
+
+      for url <- ["/styles.css", "styles.css", "//localhost/styles.css", "#styles"] do
+        input = String.replace(@input, "http://localhost/styles.css", url)
+
+        assert CaptureLog.capture_log(fn ->
+                 assert Premailex.to_inline_css(input) =~ "color: red"
+               end) =~ "Ignoring #{url} styles, only absolute URL's can be loaded"
+      end
+    end
+
     test "when external styles can't be loaded due to network error", %{input: input, url: url} do
       TestServer.HTTP.stop()
 
       assert CaptureLog.capture_log(fn ->
                refute Premailex.to_inline_css(input) =~ "color: black"
              end) =~
-               "Ignoring #{url} styles due to error in Premailex.HTTPAdapter.Httpc:"
+               "Ignoring #{url} styles due to error in Premailex.HTTPAdapter.Httpc:\n\n{:failed_connect"
     end
 
     @tag external_css_response: {404, "Not Found"}
@@ -49,7 +61,11 @@ defmodule PremailexTest do
                "Ignoring #{TestServer.HTTP.url("/styles.css")} styles due to unexpected HTTP response status: 404"
     end
 
-    @tag external_css_scheme: :https
+    # Remove when Elixir 1.15 is no longer supported
+    @skip_on_24 (System.otp_release() != "24" && []) ||
+                  [skip: "OTP 24 doesn't have built-in cacerts"]
+
+    @tag [external_css_scheme: :https] ++ @skip_on_24
     test "when external styles can't be loaded due to TLS error", %{input: input} do
       assert CaptureLog.capture_log(fn ->
                refute Premailex.to_inline_css(input) =~ "color: black"
@@ -63,14 +79,7 @@ defmodule PremailexTest do
       http_adapter =
         {
           Premailex.HTTPAdapter.Httpc,
-          [
-            ssl: [
-              verify: :verify_peer,
-              depth: 99,
-              cacerts: TestServer.HTTP.cacerts(),
-              verify_fun: {&:ssl_verify_hostname.verify_fun/3, check_hostname: ~c"localhost"}
-            ]
-          ]
+          [ssl: [cacerts: TestServer.HTTP.cacerts()]]
         }
 
       assert Premailex.to_inline_css(input, http_adapter: http_adapter) =~ "color: black"
@@ -98,7 +107,8 @@ defmodule PremailexTest do
     context[:external_css_scheme] == :https && TestServer.HTTP.start!(scheme: :https)
     {status, body} = context[:external_css_response] || {200, @external_css_content}
 
-    TestServer.HTTP.handle("/styles.css",
+    TestServer.HTTP.handle(
+      "/styles.css",
       to: fn conn ->
         Plug.Conn.send_resp(conn, status, body)
       end

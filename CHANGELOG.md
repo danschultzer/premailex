@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+
+* `Premailex.HTTPAdapter.Httpc` now verifies TLS certificates against the OS trust store with OTP's built-in hostname verification, replacing `:certifi` and `:ssl_verify_fun`
+* `Premailex.HTTPAdapter.Httpc` now verifies TLS by default
+* `Premailex.HTTPAdapter.Httpc` now raises `ArgumentError` when configured with `ssl: [verify: :verify_none]`
+* `Premailex.HTTPAdapter.Httpc` now handles UTF-8 in headers and body for requests and responses
+
 ## v1.0.1 (2026-09-21)
 
 ### Bug fixes

@@ -48,7 +48,7 @@ if Code.ensure_loaded?(JSON) do
     end
 
     defp fetch_json!(url) do
-      case Httpc.request(:get, url, nil, [], nil) do
+      case Httpc.request(:get, url, nil, [], []) do
         {:ok, %{status: 200, body: body}} ->
           body
           |> JSON.decode!()
