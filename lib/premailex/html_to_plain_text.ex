@@ -1,8 +1,6 @@
 defmodule Premailex.HTMLToPlainText do
   @moduledoc """
   Converts `t:Premailex.html_tree/0` into plain text.
-
-  Styles and scripts are dropped along with the markup.
   """
   alias Premailex.DOM
 
@@ -12,6 +10,8 @@ defmodule Premailex.HTMLToPlainText do
   @inline_tags ~w(a abbr acronym b bdo big br button cite code dfn em i img
                   input kbd label map object q samp select small span
                   strong sub sup textarea time tt var)
+
+  @invisible_tags ~w(style script template datalist)
 
   @doc """
   Converts a `t:Premailex.html_tree/0` into a plain text string.
@@ -25,9 +25,8 @@ defmodule Premailex.HTMLToPlainText do
   @spec process(Premailex.html_tree()) :: String.t()
   def process(tree) do
     tree
-    |> List.wrap()
-    |> strip_style_and_script()
     |> get_visible_tree()
+    |> clear_invisible_elements()
     |> clear_whitespace()
     |> line_breaks()
     |> horizontal_rules()
@@ -44,14 +43,15 @@ defmodule Premailex.HTMLToPlainText do
     |> String.trim()
   end
 
-  defp strip_style_and_script(tree),
-    do: DOM.replace_all_matches(tree, ~w(style script), fn _element -> "" end)
-
   defp get_visible_tree(tree) do
-    case DOM.all(tree, "body") do
+    case DOM.all(tree, "html:root > body, body:root") do
       [] -> tree
       bodies -> bodies
     end
+  end
+
+  defp clear_invisible_elements(tree) do
+    DOM.replace_all_matches(tree, @invisible_tags, fn _element -> "" end)
   end
 
   defp images(tree), do: DOM.replace_all_matches(tree, "img", &image/1)

@@ -11,7 +11,7 @@
 
 ### Bug fixes
 
-* `Premailex.HTMLToPlainText` no longer includes `<style>` and `<script>` content in the plain text output
+* `Premailex.HTMLToPlainText.process/1` now strips invisible elements including `<style>`, `<script>`, `<template>` and `<datalist>`
 
 ## v1.0.1 (2026-09-21)
 
