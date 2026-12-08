@@ -119,4 +119,19 @@ defmodule PremailexTest do
 
     {:ok, input: input, url: url}
   end
+
+  describe "to_text/2" do
+    test "with options" do
+      input = ~s(<html><body><p>one two</p></body></html>)
+
+      assert Premailex.to_text(input) == "one two"
+      assert Premailex.to_text(input, line_length: 3) == "one\ntwo"
+    end
+
+    test "with :link_style option" do
+      input = ~s(<html><body><a href="http://example.com">Example</a></body></html>)
+
+      assert Premailex.to_text(input, link_style: :url) == "http://example.com"
+    end
+  end
 end

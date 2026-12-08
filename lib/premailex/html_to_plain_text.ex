@@ -1,10 +1,19 @@
 defmodule Premailex.HTMLToPlainText do
   @moduledoc """
   Converts `t:Premailex.html_tree/0` into plain text.
+
+  ## Options
+
+    * `:line_length` - column width that paragraphs and horizontal rules wrap
+      at, defaults to `65`
+
+    * `:link_style` - how links are rendered, one of `:text_and_url` (default),
+      `:text`, or `:url`
   """
   alias Premailex.DOM
 
   @line_length 65
+  @link_styles [:text_and_url, :text, :url]
   @heading_tags Enum.map(1..6, &"h#{&1}")
 
   @inline_tags ~w(a abbr acronym b bdo big br button cite code dfn em i img
@@ -22,25 +31,50 @@ defmodule Premailex.HTMLToPlainText do
       iex> Premailex.HTMLToPlainText.process(tree)
       "* Test"
   """
-  @spec process(Premailex.html_tree()) :: String.t()
-  def process(tree) do
+  @spec process(Premailex.html_tree(), Keyword.t()) :: String.t()
+  def process(tree, options \\ []) do
+    line_length = line_length!(options)
+    link_style = link_style!(options)
+
     tree
     |> get_visible_tree()
     |> clear_invisible_elements()
     |> clear_whitespace()
     |> line_breaks()
-    |> horizontal_rules()
+    |> horizontal_rules(line_length)
     |> images()
-    |> links()
+    |> links(link_style)
     |> headings()
     |> paragraphs()
     |> unordered_lists()
     |> ordered_lists()
     |> tables()
     |> DOM.text_content()
-    |> wordwrap()
+    |> wordwrap(line_length)
     |> clear_linebreaks()
     |> String.trim()
+  end
+
+  defp line_length!(options) do
+    case Keyword.get(options, :line_length, @line_length) do
+      length when is_integer(length) and length > 0 ->
+        length
+
+      other ->
+        raise ArgumentError,
+              "expected :line_length to be a positive integer, got: #{inspect(other)}"
+    end
+  end
+
+  defp link_style!(options) do
+    case Keyword.get(options, :link_style, :text_and_url) do
+      style when style in @link_styles ->
+        style
+
+      other ->
+        raise ArgumentError,
+              "expected :link_style to be one of #{inspect(@link_styles)}, got: #{inspect(other)}"
+    end
   end
 
   defp get_visible_tree(tree) do
@@ -99,9 +133,9 @@ defmodule Premailex.HTMLToPlainText do
     text <> "\n" <> heading_line
   end
 
-  defp links(tree), do: DOM.replace_all_matches(tree, "a", &link/1)
+  defp links(tree, link_style), do: DOM.replace_all_matches(tree, "a", &link(&1, link_style))
 
-  defp link({"a", attrs, content}) do
+  defp link({"a", attrs, content}, link_style) do
     text = content |> DOM.text_content() |> String.trim()
 
     attrs
@@ -111,16 +145,20 @@ defmodule Premailex.HTMLToPlainText do
         href
         |> String.replace("mailto:", "")
         |> String.trim()
-        |> link(text)
+        |> link(text, link_style)
 
       nil ->
         text
     end
   end
 
-  defp link(_url, ""), do: ""
+  defp link(url, _text, :url), do: url
 
-  defp link(url, text) do
+  defp link(_url, "", _link_style), do: ""
+
+  defp link(_url, text, :text), do: text
+
+  defp link(url, text, :text_and_url) do
     case String.downcase(url) == String.downcase(text) do
       true -> url
       false -> "#{text} (#{url})"
@@ -131,9 +169,11 @@ defmodule Premailex.HTMLToPlainText do
 
   defp paragraph({"p", _attrs, content}), do: DOM.text_content(content) <> "\n\n"
 
-  defp horizontal_rules(tree), do: DOM.replace_all_matches(tree, "hr", &horizontal_rule/1)
+  defp horizontal_rules(tree, line_length),
+    do: DOM.replace_all_matches(tree, "hr", &horizontal_rule(&1, line_length))
 
-  defp horizontal_rule({"hr", _attrs, []}), do: String.duplicate("-", @line_length) <> "\n\n"
+  defp horizontal_rule({"hr", _attrs, []}, line_length),
+    do: String.duplicate("-", line_length) <> "\n\n"
 
   defp unordered_lists(tree), do: DOM.replace_all_matches(tree, "ul", &unordered_list/1)
 
@@ -196,19 +236,19 @@ defmodule Premailex.HTMLToPlainText do
   defp flatten_table_element({"tfoot", _attrs, children}), do: children
   defp flatten_table_element(element), do: [element]
 
-  defp wordwrap(text) do
+  defp wordwrap(text, line_length) do
     text
     |> String.split("\n")
-    |> Enum.map_join("\n", &wrap_paragraph(String.trim(&1)))
+    |> Enum.map_join("\n", &wrap_paragraph(String.trim(&1), line_length))
   end
 
-  defp wrap_paragraph(""), do: ""
+  defp wrap_paragraph("", _line_length), do: ""
 
-  defp wrap_paragraph(string) do
+  defp wrap_paragraph(string, line_length) do
     [word | rest] = String.split(string)
 
     rest
-    |> lines_assemble(@line_length, String.length(word), word, [])
+    |> lines_assemble(line_length, String.length(word), word, [])
     |> Enum.join("\n")
   end
 

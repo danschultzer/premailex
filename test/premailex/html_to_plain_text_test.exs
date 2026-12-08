@@ -227,4 +227,54 @@ defmodule Premailex.HTMLToPlainTextTest do
       assert Premailex.HTMLToPlainText.process(tree) == String.trim(@parsed)
     end
   end
+
+  describe "process/2" do
+    test "with :line_length option" do
+      tree = Premailex.parse("<html><body><p>one two three four</p></body></html>")
+
+      assert Premailex.HTMLToPlainText.process(tree, line_length: 8) == "one two\nthree\nfour"
+    end
+
+    test "with :line_length option and horizontal rule" do
+      tree = Premailex.parse("<html><body><hr/></body></html>")
+
+      assert Premailex.HTMLToPlainText.process(tree, line_length: 5) == "-----"
+    end
+
+    test "with :link_style option" do
+      tree =
+        Premailex.parse(
+          ~s(<html><body><p><a href="http://example.com">Example</a></p></body></html>)
+        )
+
+      assert Premailex.HTMLToPlainText.process(tree, link_style: :text) == "Example"
+      assert Premailex.HTMLToPlainText.process(tree, link_style: :url) == "http://example.com"
+
+      assert Premailex.HTMLToPlainText.process(tree, link_style: :text_and_url) ==
+               "Example (http://example.com)"
+    end
+
+    test "with :link_style option and empty link text" do
+      tree = Premailex.parse(~s(<html><body><a href="http://example.com"></a></body></html>))
+
+      assert Premailex.HTMLToPlainText.process(tree, link_style: :url) == "http://example.com"
+      assert Premailex.HTMLToPlainText.process(tree, link_style: :text) == ""
+    end
+
+    test "with invalid :line_length option" do
+      tree = Premailex.parse("<html><body><p>Text</p></body></html>")
+
+      assert_raise ArgumentError,
+                   "expected :line_length to be a positive integer, got: 0",
+                   fn -> Premailex.HTMLToPlainText.process(tree, line_length: 0) end
+    end
+
+    test "with invalid :link_style option" do
+      tree = Premailex.parse("<html><body><p>Text</p></body></html>")
+
+      assert_raise ArgumentError,
+                   "expected :link_style to be one of [:text_and_url, :text, :url], got: :markdown",
+                   fn -> Premailex.HTMLToPlainText.process(tree, link_style: :markdown) end
+    end
+  end
 end

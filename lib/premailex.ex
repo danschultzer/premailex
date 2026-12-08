@@ -204,6 +204,12 @@ defmodule Premailex do
 
     * `:html_parser` - HTML parser to use (see `Premailex.HTMLParser`);
 
+    * `:line_length` - column width that paragraphs and horizontal rules wrap
+      at, defaults to `65`;
+
+    * `:link_style` - how links are rendered, one of `:text_and_url` (default),
+      `:text`, or `:url`
+
   ## Examples
 
       iex> Premailex.to_text(
@@ -227,7 +233,9 @@ defmodule Premailex do
     |> do_to_text(options)
   end
 
-  defp do_to_text(tree, _options) do
-    Premailex.HTMLToPlainText.process(tree)
+  defp do_to_text(tree, options) do
+    options
+    |> Keyword.take([:line_length, :link_style])
+    |> then(&Premailex.HTMLToPlainText.process(tree, &1))
   end
 end

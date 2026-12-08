@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Additions
+
+* `Premailex.HTMLToPlainText.process/2` takes `:line_length` and `:link_style`, and `Premailex.to_text/2` forwards them
+
 ### Changes
 
 * `Premailex.HTTPAdapter.Httpc` now verifies TLS certificates against the OS trust store with OTP's built-in hostname verification, replacing `:certifi` and `:ssl_verify_fun`
