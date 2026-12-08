@@ -180,5 +180,23 @@ defmodule Premailex.HTMLToPlainTextTest do
     test "with document", %{tree: tree} do
       assert Premailex.HTMLToPlainText.process(tree) == String.trim(@parsed)
     end
+
+    test "strips styles and scripts" do
+      tree =
+        Premailex.parse("""
+        <html><body>
+          <style>.hidden { display: none; }</style>
+          <script>alert("hi")</script>
+          <p>Text</p>
+        </body></html>
+        """)
+
+      assert Premailex.HTMLToPlainText.process(tree) == "Text"
+    end
+
+    test "with element root" do
+      assert Premailex.HTMLToPlainText.process({"style", [], ["p {}"]}) == ""
+      assert Premailex.HTMLToPlainText.process({"p", [], ["Text"]}) == "Text"
+    end
   end
 end
