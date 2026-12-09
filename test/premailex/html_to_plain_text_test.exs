@@ -8,10 +8,17 @@ defmodule Premailex.HTMLToPlainTextTest do
       <title>
         Test
       </title>
+
       <style>
         /* This is a comment */
         .hidden { display: none; }
       </style>
+
+      <script type="text/html">
+        <body>
+          <p>Hidden</p>
+        </body>
+      </script>
     </head>
     <body>
       <h1>Heading 1</h1>
@@ -101,6 +108,38 @@ defmodule Premailex.HTMLToPlainTextTest do
       <!--<![endif]-->
 
       <!-- This is a comment -->
+
+      <style>
+        /* This is a comment */
+        .hidden { display: none; }
+      </style>
+
+      <script>alert("hi")</script>
+
+      <noscript>No script</noscript>
+
+      <input type="hidden" name="hidden-input" value="123">
+
+      <input list="animal">
+      <datalist id="animals">
+        <label>
+          or select from the list:
+          <select name="animal">
+            <option value="" />
+            <option>Cat</option>
+            <option>Dog</option>
+          </select>
+        </label>
+      </datalist>
+
+      <template id="template">
+        <p>Template</p>
+      </template>
+
+      <webcomponent>
+        <h5 slot="title">Component title</h5>
+        <p>Component content</p>
+      </webcomponent>
     </body>
   </html>
   """
@@ -164,6 +203,13 @@ defmodule Premailex.HTMLToPlainTextTest do
   Key 2: Nested key: Value
 
   Downlevel-revealed comment
+
+  No script
+
+  Component title
+  ---------------
+
+  Component content
   """
 
   describe "process/1" do

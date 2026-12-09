@@ -9,6 +9,10 @@
 * `Premailex.HTTPAdapter.Httpc` now raises `ArgumentError` when configured with `ssl: [verify: :verify_none]`
 * `Premailex.HTTPAdapter.Httpc` now handles UTF-8 in headers and body for requests and responses
 
+### Bug fixes
+
+* `Premailex.HTMLToPlainText.process/1` now strips invisible elements including `<style>`, `<script>`, `<template>` and `<datalist>`
+
 ## v1.0.1 (2026-09-21)
 
 ### Bug fixes
