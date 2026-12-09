@@ -1,19 +1,11 @@
 defmodule Premailex.HTMLToPlainText do
   @moduledoc """
   Converts `t:Premailex.html_tree/0` into plain text.
-
-  ## Options
-
-    * `:line_length` - column width that paragraphs and horizontal rules wrap
-      at, defaults to `65`
-
-    * `:link_style` - how links are rendered, one of `:text_and_url` (default),
-      `:text`, or `:url`
   """
   alias Premailex.DOM
 
   @line_length 65
-  @link_styles [:text_and_url, :text, :url]
+  @link_formats [:both, :text, :url]
   @heading_tags Enum.map(1..6, &"h#{&1}")
 
   @inline_tags ~w(a abbr acronym b bdo big br button cite code dfn em i img
@@ -25,6 +17,15 @@ defmodule Premailex.HTMLToPlainText do
   @doc """
   Converts a `t:Premailex.html_tree/0` into a plain text string.
 
+  ## Options
+
+    * `:line_length` - a positive integer for the column width wrap target and
+      horizontal rule length. Defaults to `#{@line_length}`;
+
+    * `:links`       - an atom for how to format links. Use `:both` for
+      `text (url)`, `:text` for only the text, and `:url` for only the URL.
+      Defaults to `:both`;
+
   ## Examples
 
       iex> tree = Premailex.parse("<html><body><ul><li>Test</li></ul></body></html>")
@@ -33,8 +34,9 @@ defmodule Premailex.HTMLToPlainText do
   """
   @spec process(Premailex.html_tree(), Keyword.t()) :: String.t()
   def process(tree, options \\ []) do
-    line_length = line_length!(options)
-    link_style = link_style!(options)
+    options = Keyword.validate!(options, [:line_length, :links])
+    line_length = validate_line_length!(options)
+    link_format = validate_link_format!(options)
 
     tree
     |> get_visible_tree()
@@ -43,8 +45,8 @@ defmodule Premailex.HTMLToPlainText do
     |> line_breaks()
     |> horizontal_rules(line_length)
     |> images()
-    |> links(link_style)
-    |> headings()
+    |> links(link_format)
+    |> headings(line_length)
     |> paragraphs()
     |> unordered_lists()
     |> ordered_lists()
@@ -55,7 +57,7 @@ defmodule Premailex.HTMLToPlainText do
     |> String.trim()
   end
 
-  defp line_length!(options) do
+  defp validate_line_length!(options) do
     case Keyword.get(options, :line_length, @line_length) do
       length when is_integer(length) and length > 0 ->
         length
@@ -66,14 +68,14 @@ defmodule Premailex.HTMLToPlainText do
     end
   end
 
-  defp link_style!(options) do
-    case Keyword.get(options, :link_style, :text_and_url) do
-      style when style in @link_styles ->
-        style
+  defp validate_link_format!(options) do
+    case Keyword.get(options, :links, :both) do
+      format when format in @link_formats ->
+        format
 
       other ->
         raise ArgumentError,
-              "expected :link_style to be one of #{inspect(@link_styles)}, got: #{inspect(other)}"
+              "expected :links to be one of #{inspect(@link_formats)}, got: #{inspect(other)}"
     end
   end
 
@@ -101,18 +103,19 @@ defmodule Premailex.HTMLToPlainText do
 
   defp line_break({"br", _attrs, []}), do: "\n"
 
-  defp headings(tree), do: DOM.replace_all_matches(tree, @heading_tags, &heading/1)
+  defp headings(tree, line_length),
+    do: DOM.replace_all_matches(tree, @heading_tags, &heading(&1, line_length))
 
-  defp heading({type, _attrs, children}) do
-    text = DOM.text_content(children)
+  defp heading({type, _attrs, children}, line_length) do
+    text = children |> DOM.text_content() |> wordwrap(line_length)
 
-    line_length =
+    heading_width =
       text
       |> String.split("\n")
       |> Enum.map(&String.length/1)
       |> Enum.max()
 
-    "\n\n" <> heading(type, text, line_length) <> "\n\n"
+    "\n\n" <> heading(type, text, heading_width) <> "\n\n"
   end
 
   defp heading("h1", text, line_length) do
@@ -133,32 +136,32 @@ defmodule Premailex.HTMLToPlainText do
     text <> "\n" <> heading_line
   end
 
-  defp links(tree, link_style), do: DOM.replace_all_matches(tree, "a", &link(&1, link_style))
+  defp links(tree, format), do: DOM.replace_all_matches(tree, "a", &link(&1, format))
 
-  defp link({"a", attrs, content}, link_style) do
+  defp link({"a", attrs, content}, format) do
     text = content |> DOM.text_content() |> String.trim()
 
-    attrs
-    |> List.keyfind("href", 0)
-    |> case do
-      {"href", href} ->
-        href
-        |> String.replace("mailto:", "")
-        |> String.trim()
-        |> link(text, link_style)
+    url =
+      case List.keyfind(attrs, "href", 0) do
+        {"href", href} -> String.trim(href)
+        nil -> ""
+      end
 
-      nil ->
-        text
-    end
+    link(url, text, format)
+  end
+
+  defp link("mailto:" <> email, text, format) do
+    email = String.trim(email)
+
+    link(email, text, format)
   end
 
   defp link(url, _text, :url), do: url
-
-  defp link(_url, "", _link_style), do: ""
-
   defp link(_url, text, :text), do: text
+  defp link("", text, :both), do: text
+  defp link(url, "", :both), do: url
 
-  defp link(url, text, :text_and_url) do
+  defp link(url, text, :both) do
     case String.downcase(url) == String.downcase(text) do
       true -> url
       false -> "#{text} (#{url})"
@@ -173,7 +176,7 @@ defmodule Premailex.HTMLToPlainText do
     do: DOM.replace_all_matches(tree, "hr", &horizontal_rule(&1, line_length))
 
   defp horizontal_rule({"hr", _attrs, []}, line_length),
-    do: String.duplicate("-", line_length) <> "\n\n"
+    do: "\n\n" <> String.duplicate("-", line_length) <> "\n\n"
 
   defp unordered_lists(tree), do: DOM.replace_all_matches(tree, "ul", &unordered_list/1)
 

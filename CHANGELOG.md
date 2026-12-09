@@ -4,7 +4,8 @@
 
 ### Additions
 
-* `Premailex.HTMLToPlainText.process/2` takes `:line_length` and `:link_style`, and `Premailex.to_text/2` forwards them
+* `Premailex.to_text/2` and `Premailex.HTMLToPlainText.process/2` now accept `:links` option to style links as `:text` only, `:url` only or the default `:both`
+* `Premailex.to_text/2` and `Premailex.HTMLToPlainText.process/2` now accept `:line_length` option to set the target wrap width and length of horizontal rules
 
 ### Changes
 
@@ -12,10 +13,12 @@
 * `Premailex.HTTPAdapter.Httpc` now verifies TLS by default
 * `Premailex.HTTPAdapter.Httpc` now raises `ArgumentError` when configured with `ssl: [verify: :verify_none]`
 * `Premailex.HTTPAdapter.Httpc` now handles UTF-8 in headers and body for requests and responses
+* `Premailex.HTMLToPlainText.process/2` now renders empty text anchors as their URL by default
 
 ### Bug fixes
 
-* `Premailex.HTMLToPlainText.process/1` now strips invisible elements including `<style>`, `<script>`, `<template>` and `<datalist>`
+* `Premailex.HTMLToPlainText.process/2` now strips invisible elements including `<style>`, `<script>`, `<template>` and `<datalist>`
+* Fixed bug where `Premailex.HTMLToPlainText.process/2` didn't ensure surrounding newlines around horizontal rules
 
 ## v1.0.1 (2026-09-21)
 
