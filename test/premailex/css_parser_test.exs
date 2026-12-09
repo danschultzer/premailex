@@ -194,6 +194,26 @@ defmodule Premailex.CSSParserTest do
 
       assert specificity_1 > specificity_2
     end
+
+    test "with specificity of :not, :is, and :where" do
+      assert [
+               %{selector: "p:not(#id)", specificity: {0, 1, 0, 1}},
+               %{selector: "p:is(.cls, #id)", specificity: {0, 1, 0, 1}},
+               %{selector: "p:where(#id)", specificity: {0, 0, 0, 1}},
+               %{selector: "p:not(.cls, div a)", specificity: {0, 0, 1, 1}}
+             ] =
+               CSSParser.parse("""
+               p:not(#id) { color: red; }
+               p:is(.cls, #id) { color: red; }
+               p:where(#id) { color: red; }
+               p:not(.cls, div a) { color: red; }
+               """)
+    end
+
+    test "with case insensitive pseudo-class name in specificity" do
+      assert [%{selector: "p:NOT(#id)", specificity: {0, 1, 0, 1}}] =
+               CSSParser.parse("p:NOT(#id) { color: red; }")
+    end
   end
 
   describe "split_selector_groups/1" do

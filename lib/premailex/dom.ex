@@ -1,7 +1,8 @@
 defmodule Premailex.DOM do
   @supported_pseudo_classes ~w(first-child last-child only-child first-of-type
                                last-of-type only-of-type empty root nth-child
-                               nth-of-type nth-last-child nth-last-of-type)
+                               nth-of-type nth-last-child nth-last-of-type
+                               is not where)
 
   @moduledoc """
   DOM manipulation.
@@ -9,7 +10,8 @@ defmodule Premailex.DOM do
   Supports the following pseudo-classes: #{Enum.map_join(@supported_pseudo_classes, ", ", &"`:#{&1}`")}.
 
   Functional pseudo-classes that take arguments (e.g. `:nth-child`) support
-  the An+B syntax.
+  the An+B syntax. `:is()`, `:not()`, and `:where()` take a selector list and
+  are matched against the element and its ancestors.
 
   ## Selector support limitations
 
@@ -21,6 +23,14 @@ defmodule Premailex.DOM do
       invalid and the rule is ignored.
 
     * The column combinator (`||`) parses but never matches and emits a debug
+      log.
+
+    * `:not()` drops the rule when its argument cannot be evaluated, such as an
+      unsupported pseudo-class or attribute operator, an invalid `:nth-*`
+      expression, or an empty selector list. `:is()` and `:where()` drop only
+      the selector they cannot evaluate.
+
+    * Selector lists nested deeper than 16 levels are dropped and emit a debug
       log.
   """
 
@@ -208,20 +218,93 @@ defmodule Premailex.DOM do
     lookup_table
   end
 
-  defp compile_selector_groups(selector) do
+  defp compile_selector_groups(selector), do: compile_selector_groups(selector, 0)
+
+  defp compile_selector_groups(_selector, depth) when depth > 16, do: []
+
+  defp compile_selector_groups(selector, depth) do
     selector
     |> CSSParser.parse_selector_groups()
-    |> Enum.map(fn group ->
-      Enum.map(group, fn step ->
-        class_patterns =
-          Enum.map(step.classes, &:binary.compile_pattern(<<" ", &1::binary, " ">>))
-
-        Enum.each(step.pseudos, &warn_unsupported_pseudo/1)
-
-        Map.put(step, :class_patterns, class_patterns)
-      end)
-    end)
+    |> Enum.map(fn group -> Enum.map(group, &compile_selector_step(&1, depth)) end)
   end
+
+  defp compile_selector_step(step, depth) do
+    class_patterns = Enum.map(step.classes, &:binary.compile_pattern(<<" ", &1::binary, " ">>))
+
+    pseudos =
+      step.pseudos
+      |> Enum.map(&Map.update!(&1, :name, fn name -> String.downcase(name) end))
+      |> Enum.map(&compile_pseudo(&1, depth))
+
+    Enum.each(pseudos, &warn_unsupported_pseudo/1)
+
+    step
+    |> Map.put(:class_patterns, class_patterns)
+    |> Map.put(:pseudos, pseudos)
+  end
+
+  defp compile_pseudo(%{name: name, expression: expression} = pseudo, depth)
+       when name in ~w(is not where) and is_binary(expression) do
+    groups = compile_selector_groups(expression, depth + 1)
+    empty_group? = Enum.any?(groups, &(&1 == []))
+    groups = Enum.reject(groups, &(&1 == []))
+
+    groups =
+      cond do
+        groups == [] -> :invalid
+        name != "not" -> Enum.filter(groups, &supportable_group?/1)
+        empty_group? or empty_selector_group?(expression) -> :invalid
+        true -> invalid_unless_supported(groups)
+      end
+
+    Map.put(pseudo, :groups, groups)
+  end
+
+  defp compile_pseudo(pseudo, _depth), do: pseudo
+
+  defp empty_selector_group?(expression) do
+    expression = String.trim(expression)
+
+    String.starts_with?(expression, ",") or String.ends_with?(expression, ",") or
+      String.contains?(expression, ",,")
+  end
+
+  defp invalid_unless_supported(groups) do
+    case Enum.all?(groups, &supportable_group?/1) do
+      true -> groups
+      false -> :invalid
+    end
+  end
+
+  defp supportable_group?(group), do: Enum.all?(group, &supportable_step?/1)
+
+  defp supportable_step?(step) do
+    step.combinator != :column and
+      Enum.all?(step.attrs, &supportable_attribute?/1) and
+      Enum.all?(step.pseudos, &supportable_pseudo?/1)
+  end
+
+  defp supportable_attribute?({name, _value}), do: supportable_attribute_name?(name)
+  defp supportable_attribute?(name), do: supportable_attribute_name?(name)
+
+  defp supportable_attribute_name?(name), do: not String.contains?(name, ~w(~ | ^ $ * ! = < >))
+
+  defp supportable_pseudo?(%{kind: :pseudo_element}), do: false
+
+  defp supportable_pseudo?(%{kind: :pseudo_class, name: name, groups: groups})
+       when name in ~w(is not where) do
+    groups != :invalid and Enum.all?(groups, &supportable_group?/1)
+  end
+
+  defp supportable_pseudo?(%{kind: :pseudo_class, name: name}) when name in ~w(is not where),
+    do: false
+
+  defp supportable_pseudo?(%{kind: :pseudo_class, nth: :invalid}), do: false
+
+  defp supportable_pseudo?(%{kind: :pseudo_class, name: name}),
+    do: name in @supported_pseudo_classes
+
+  defp supportable_pseudo?(_pseudo), do: false
 
   defp warn_unsupported_pseudo(%{kind: :pseudo_element}), do: :ok
 
@@ -232,6 +315,10 @@ defmodule Premailex.DOM do
          expression: expr
        }) do
     Logger.debug(fn -> "Invalid expression for :#{name}(#{expr}). Ignoring." end)
+  end
+
+  defp warn_unsupported_pseudo(%{kind: :pseudo_class, name: name, groups: :invalid}) do
+    Logger.debug(fn -> "Invalid selector list in :#{name}(). Ignoring." end)
   end
 
   defp warn_unsupported_pseudo(%{kind: :pseudo_class, name: name})
@@ -369,16 +456,16 @@ defmodule Premailex.DOM do
   defp matches_selector_group?(_context, [], _ancestors), do: false
 
   defp matches_selector_group?(context, [step | rest], ancestors) do
-    match_segment?(context, step) and
+    match_segment?(context, step, ancestors) and
       match_remaining_selector_steps?(rest, context, ancestors)
   end
 
-  defp match_segment?(%{tag: tag, attrs: attrs} = context, selector_segment) do
+  defp match_segment?(%{tag: tag, attrs: attrs} = context, selector_segment, ancestors) do
     match_tag?(tag, selector_segment.tag) and
       match_id?(attrs, selector_segment.id) and
       match_classes?(attrs, selector_segment.class_patterns) and
       match_attributes?(attrs, selector_segment.attrs) and
-      match_pseudos?(context, selector_segment.pseudos)
+      match_pseudos?(context, selector_segment.pseudos, ancestors)
   end
 
   defp match_tag?(_tag, nil), do: true
@@ -418,39 +505,62 @@ defmodule Premailex.DOM do
     end)
   end
 
-  defp match_pseudos?(_context, []), do: true
+  defp match_pseudos?(_context, [], _ancestors), do: true
 
-  defp match_pseudos?(context, pseudos) do
-    Enum.all?(pseudos, &match_pseudo?(context, &1))
+  defp match_pseudos?(context, pseudos, ancestors) do
+    Enum.all?(pseudos, &match_pseudo?(context, &1, ancestors))
   end
 
-  defp match_pseudo?(_context, %{kind: :pseudo_element}), do: false
+  defp match_pseudo?(_context, %{kind: :pseudo_element}, _ancestors), do: false
 
-  defp match_pseudo?(context, %{kind: :pseudo_class, name: name} = pseudo),
-    do: match_pseudo_class?(name, pseudo, context)
+  defp match_pseudo?(context, %{kind: :pseudo_class, name: name} = pseudo, ancestors),
+    do: match_pseudo_class?(name, pseudo, context, ancestors)
 
-  defp match_pseudo_class?("first-child", _, ctx), do: ctx.child_position == 1
-  defp match_pseudo_class?("last-child", _, ctx), do: ctx.child_position == ctx.total_siblings
-  defp match_pseudo_class?("only-child", _, ctx), do: ctx.total_siblings == 1
-  defp match_pseudo_class?("first-of-type", _, ctx), do: ctx.of_type_position == 1
-  defp match_pseudo_class?("last-of-type", _, ctx), do: ctx.of_type_position == ctx.total_of_type
-  defp match_pseudo_class?("only-of-type", _, ctx), do: ctx.total_of_type == 1
-  defp match_pseudo_class?("empty", _, ctx), do: ctx.empty?
-  defp match_pseudo_class?("root", _, ctx), do: ctx.root?
+  defp match_pseudo_class?("is", %{groups: groups}, ctx, ancestors),
+    do: match_selector_list?(groups, ctx, ancestors)
 
-  defp match_pseudo_class?("nth-child", pseudo, ctx),
+  defp match_pseudo_class?("where", %{groups: groups}, ctx, ancestors),
+    do: match_selector_list?(groups, ctx, ancestors)
+
+  defp match_pseudo_class?("not", %{groups: :invalid}, _ctx, _ancestors), do: false
+
+  defp match_pseudo_class?("not", %{groups: groups}, ctx, ancestors),
+    do: not match_selector_list?(groups, ctx, ancestors)
+
+  defp match_pseudo_class?("first-child", _, ctx, _ancestors), do: ctx.child_position == 1
+
+  defp match_pseudo_class?("last-child", _, ctx, _ancestors),
+    do: ctx.child_position == ctx.total_siblings
+
+  defp match_pseudo_class?("only-child", _, ctx, _ancestors), do: ctx.total_siblings == 1
+  defp match_pseudo_class?("first-of-type", _, ctx, _ancestors), do: ctx.of_type_position == 1
+
+  defp match_pseudo_class?("last-of-type", _, ctx, _ancestors),
+    do: ctx.of_type_position == ctx.total_of_type
+
+  defp match_pseudo_class?("only-of-type", _, ctx, _ancestors), do: ctx.total_of_type == 1
+  defp match_pseudo_class?("empty", _, ctx, _ancestors), do: ctx.empty?
+  defp match_pseudo_class?("root", _, ctx, _ancestors), do: ctx.root?
+
+  defp match_pseudo_class?("nth-child", pseudo, ctx, _ancestors),
     do: matches_nth?(ctx.child_position, pseudo.nth)
 
-  defp match_pseudo_class?("nth-of-type", pseudo, ctx),
+  defp match_pseudo_class?("nth-of-type", pseudo, ctx, _ancestors),
     do: matches_nth?(ctx.of_type_position, pseudo.nth)
 
-  defp match_pseudo_class?("nth-last-child", pseudo, ctx),
+  defp match_pseudo_class?("nth-last-child", pseudo, ctx, _ancestors),
     do: matches_nth?(ctx.total_siblings - ctx.child_position + 1, pseudo.nth)
 
-  defp match_pseudo_class?("nth-last-of-type", pseudo, ctx),
+  defp match_pseudo_class?("nth-last-of-type", pseudo, ctx, _ancestors),
     do: matches_nth?(ctx.total_of_type - ctx.of_type_position + 1, pseudo.nth)
 
-  defp match_pseudo_class?(_name, _pseudo, _ctx), do: false
+  defp match_pseudo_class?(_name, _pseudo, _ctx, _ancestors), do: false
+
+  defp match_selector_list?(:invalid, _ctx, _ancestors), do: false
+
+  defp match_selector_list?(groups, ctx, ancestors) do
+    Enum.any?(groups, &matches_selector_group?(ctx, &1, ancestors))
+  end
 
   defp matches_nth?(position, {0, b}), do: position == b
 

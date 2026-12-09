@@ -7,9 +7,8 @@ defmodule Premailex.CSSParser do
     * At-rules (`@media`, `@font-face`, `@import`, etc.) and comments are
       stripped.
 
-    * Specificity for `:not(...)`, `:is(...)`, and `:where(...)` is approximated
-      as a single pseudo-class. In Selectors Level 4, specificity is derived from
-      the argument (or is `0` for `:where`).
+    * Specificity of `:not(...)` and `:is(...)` comes from the most specific
+      selector in the list; `:where(...)` adds none.
   """
   require Logger
 
@@ -167,21 +166,57 @@ defmodule Premailex.CSSParser do
     do: remove_at_rule(rest, depth, quote_char)
 
   defp build_rule(group, declarations) do
-    specificity =
-      group
-      |> parse_selector_group()
-      |> Enum.reduce({0, 0, 0, 0}, fn step, {0 = _inline?, ids, classes, elements} ->
-        step_ids = (step.id && 1) || 0
-        pseudo_classes = Enum.count(step.pseudos, &(&1.kind == :pseudo_class))
-        step_classes = length(step.classes) + length(step.attrs) + pseudo_classes
-        pseudo_elements = Enum.count(step.pseudos, &(&1.kind == :pseudo_element))
-        step_elements = ((step.tag && step.tag != "*" && 1) || 0) + pseudo_elements
-
-        {0, ids + step_ids, classes + step_classes, elements + step_elements}
-      end)
-
-    %{selector: group, declarations: declarations, specificity: specificity}
+    %{selector: group, declarations: declarations, specificity: group_specificity(group)}
   end
+
+  defp selector_list_specificity(selector, depth)
+
+  defp selector_list_specificity(_selector, depth) when depth > 16, do: {0, 0, 0, 0}
+
+  defp selector_list_specificity(selector, depth) do
+    selector
+    |> split_selector_groups()
+    |> Enum.map(&group_specificity(&1, depth))
+    |> Enum.max(fn -> {0, 0, 0, 0} end)
+  end
+
+  defp group_specificity(selector_group, depth \\ 0) do
+    selector_group
+    |> parse_selector_group()
+    |> Enum.reduce({0, 0, 0, 0}, fn step, {0 = _inline?, ids, classes, elements} ->
+      {pseudo_ids, pseudo_classes, pseudo_elements} =
+        Enum.reduce(step.pseudos, {0, 0, 0}, fn pseudo, acc ->
+          add_specificity(acc, pseudo_specificity(pseudo, depth))
+        end)
+
+      step_ids = (step.id && 1) || 0
+      step_classes = length(step.classes) + length(step.attrs) + pseudo_classes
+      step_elements = ((step.tag && step.tag != "*" && 1) || 0) + pseudo_elements
+
+      {0, ids + step_ids + pseudo_ids, classes + step_classes, elements + step_elements}
+    end)
+  end
+
+  defp pseudo_specificity(%{kind: :pseudo_element}, _depth), do: {0, 0, 1}
+
+  defp pseudo_specificity(%{kind: :pseudo_class, name: name} = pseudo, depth) do
+    case String.downcase(name) do
+      "where" -> {0, 0, 0}
+      list when list in ~w(is not) -> pseudo_list_specificity(pseudo.expression, depth)
+      _name -> {0, 1, 0}
+    end
+  end
+
+  defp pseudo_list_specificity(expression, depth) when is_binary(expression) do
+    {_inline, ids, classes, elements} = selector_list_specificity(expression, depth + 1)
+
+    {ids, classes, elements}
+  end
+
+  defp pseudo_list_specificity(_expression, _depth), do: {0, 1, 0}
+
+  defp add_specificity({ids1, classes1, elements1}, {ids2, classes2, elements2}),
+    do: {ids1 + ids2, classes1 + classes2, elements1 + elements2}
 
   @doc """
   Splits a comma-separated selector string into individual selectors.
