@@ -96,6 +96,28 @@ config :premailex, html_parser: Premailex.HTMLParser.Meeseeks
 config :premailex, html_parser: Premailex.HTMLParser.LazyHTML
 ```
 
+## HTTP Client
+
+Premailex will pull external CSS over its HTTP client. By default, Erlang's `m::httpc` adapter is used.
+
+You can explicitly set an HTTP client adapter in the configuration:
+
+```elixir
+config :premailex, http_adapter: Premailex.HTTPAdapter.Httpc
+```
+
+### :httpc
+
+SSL verification is enabled automatically. `m::httpc` only supports HTTP/1.1.
+
+You can override the `:ssl` options to use your own trust store or verify function:
+
+```elixir
+config :premailex, http_adapter: {Premailex.HTTPAdapter.Httpc, ssl: [cacertfile: ~c"/path/to/ca.pem"]}
+```
+
+HTTPS requests configured with `ssl: [verify: :verify_none, ...]` are rejected. Pass a custom `:verify_fun` to handle verification yourself. See `Premailex.HTTPAdapter.Httpc` for more.
+
 <!-- MDOC !-->
 
 ## Installation
@@ -103,13 +125,7 @@ config :premailex, html_parser: Premailex.HTMLParser.LazyHTML
 ```elixir
 def deps do
   [
-    # ...
-    {:premailex, "~> 1.0"},
-
-    # Optional, but recommended for SSL validation with :httpc
-    {:certifi, "~> 2.4"},
-    {:ssl_verify_fun, "~> 1.1"},
-    # ...
+    {:premailex, "~> 1.0"}
   ]
 end
 ```

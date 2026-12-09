@@ -155,8 +155,20 @@ defmodule Premailex do
 
   defp load_css({"link", attrs, _}, options) do
     case List.keyfind(attrs, "href", 0) do
-      {"href", url} -> load_url(url, options)
+      {"href", url} -> load_absolute_url(url, options)
       nil -> ""
+    end
+  end
+
+  defp load_absolute_url(url, options) do
+    case URI.parse(url) do
+      %URI{scheme: nil} ->
+        Logger.warning("Ignoring #{url} styles, only absolute URL's can be loaded")
+
+        ""
+
+      %URI{scheme: _scheme} ->
+        load_url(url, options)
     end
   end
 
@@ -164,7 +176,7 @@ defmodule Premailex do
     {http_adapter, opts} =
       case Keyword.fetch!(options, :http_adapter) do
         {adapter, opts} -> {adapter, opts}
-        adapter -> {adapter, nil}
+        adapter -> {adapter, []}
       end
 
     case http_adapter.request(:get, url, nil, [], opts) do

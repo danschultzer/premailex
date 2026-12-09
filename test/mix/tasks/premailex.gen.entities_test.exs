@@ -27,7 +27,8 @@ if Code.ensure_loaded?(JSON) do
       File.rm_rf!(output_path)
       File.mkdir_p!(output_path)
 
-      TestServer.HTTP.handle("/entities.json",
+      TestServer.HTTP.handle(
+        "/entities.json",
         to: fn conn ->
           Plug.Conn.send_resp(conn, status, body)
         end

@@ -2,40 +2,63 @@ defmodule Premailex.HTTPAdapter.Httpc do
   @moduledoc """
   HTTP adapter module for making HTTP requests with `m::httpc`.
 
-  SSL verification is enabled automatically when both
-  [`:certifi`](https://hexdocs.pm/certifi/) and
-  [`:ssl_verify_fun`](https://hex.pm/packages/ssl_verify_fun) are present at
-  compile time. Add them to your dependencies in `mix.exs`:
+  You can override the `m::httpc` options by updating the configuration:
 
-      defp deps do
-        [
-          {:certifi, "~> 2.4"},
-          {:ssl_verify_fun, "~> 1.1"}
-        ]
-      end
+      http_adapter: {Premailex.HTTPAdapter.Httpc, [...]}
 
-  If these dependencies are added after Premailex has been compiled,
-  recompile Premailex to enable SSL verification support:
+  Redirects are followed by default.
 
-      mix deps.compile premailex --force
+  ## TLS
+
+  By default, the `:ssl` options are:
+
+      [
+        cacerts: :public_key.cacerts_get(),
+        customize_hostname_check: [
+          match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+        ],
+        verify: :verify_peer
+      ]
+
+  You can configure the `:ssl` options, which are merged on top of the
+  defaults:
+
+      http_adapter: {Premailex.HTTPAdapter.Httpc, ssl: [cacertfile: ~c"/path/to/ca.pem"]}
+
+  HTTPS requests configured with `verify: :verify_none` are rejected. You can
+  pass in a custom `:verify_fun` to handle certificate verification manually:
+
+      http_adapter: {Premailex.HTTPAdapter.Httpc, ssl: [verify_fun: {&MyModule.verify_fun/3, nil}]}
   """
   alias Premailex.HTTPAdapter
 
   @behaviour HTTPAdapter
 
   @impl HTTPAdapter
-  def request(method, url, body, headers, httpc_opts \\ nil) do
+  def request(method, url, body, headers, opts) do
     headers = headers ++ [HTTPAdapter.user_agent_header()]
     request = httpc_request(url, body, headers)
+    opts = parse_httpc_ssl_opts(opts, url)
 
-    method
-    |> :httpc.request(request, parse_httpc_opts(httpc_opts, url), [])
-    |> format_response()
+    case :httpc.request(method, request, opts, []) do
+      {:ok, {{_, status, _}, headers, body}} ->
+        headers =
+          Enum.map(headers, fn {key, value} ->
+            {IO.iodata_to_binary(key), IO.iodata_to_binary(value)}
+          end)
+
+        body = IO.iodata_to_binary(body)
+
+        {:ok, %{status: status, headers: headers, body: body}}
+
+      {:error, error} ->
+        {:error, error}
+    end
   end
 
   defp httpc_request(url, body, headers) do
-    url = to_charlist(url)
-    headers = Enum.map(headers, fn {k, v} -> {to_charlist(k), to_charlist(v)} end)
+    url = :binary.bin_to_list(url)
+    headers = Enum.map(headers, fn {k, v} -> {:binary.bin_to_list(k), :binary.bin_to_list(v)} end)
 
     do_httpc_request(url, body, headers)
   end
@@ -44,7 +67,7 @@ defmodule Premailex.HTTPAdapter.Httpc do
 
   defp do_httpc_request(url, body, headers) do
     {content_type, headers} = split_content_type_headers(headers)
-    body = to_charlist(body)
+    headers = set_content_length_header(headers, body)
 
     {url, headers, content_type, body}
   end
@@ -56,44 +79,62 @@ defmodule Premailex.HTTPAdapter.Httpc do
     end
   end
 
-  defp format_response({:ok, {{_, status, _}, headers, body}}) do
-    headers =
-      Enum.map(headers, fn {key, value} ->
-        {String.downcase(to_string(key)), to_string(value)}
-      end)
+  defp set_content_length_header(headers, body) do
+    case List.keyfind(headers, ~c"content-length", 0) do
+      nil ->
+        length = body |> byte_size() |> Integer.to_string()
 
-    body = IO.iodata_to_binary(body)
+        [{~c"content-length", length} | headers]
 
-    {:ok, %{status: status, headers: headers, body: body}}
+      _ ->
+        headers
+    end
   end
 
-  defp format_response({:error, error}), do: {:error, error}
-
-  defp parse_httpc_opts(nil, url), do: default_httpc_opts(url)
-  defp parse_httpc_opts(opts, _url), do: opts
-
-  if Code.ensure_loaded?(:certifi) and Code.ensure_loaded?(:ssl_verify_hostname) do
-    defp default_httpc_opts(url) do
-      uri = URI.parse(url)
-
-      case uri.scheme do
-        "https" -> [ssl: ssl_opts(uri)]
-        _ -> []
-      end
-    end
-
-    defp ssl_opts(uri) do
+  defp parse_httpc_ssl_opts(opts, url) do
+    ssl_opts =
       [
-        verify: :verify_peer,
-        depth: 99,
-        cacerts: :certifi.cacerts(),
-        verify_fun: {&:ssl_verify_hostname.verify_fun/3, check_hostname: to_charlist(uri.host)},
         customize_hostname_check: [
           match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
-        ]
+        ],
+        verify: :verify_peer
       ]
+      |> Keyword.merge(Keyword.get(opts, :ssl, []))
+      |> validate_verify_option!()
+      |> put_cacerts(url)
+
+    Keyword.put(opts, :ssl, ssl_opts)
+  end
+
+  defp validate_verify_option!(ssl_opts) do
+    case Keyword.get(ssl_opts, :verify) do
+      :verify_peer ->
+        ssl_opts
+
+      other ->
+        raise ArgumentError,
+              "expected `:verify` in `:ssl` options to be `:verify_peer`, got: #{inspect(other)}"
     end
+  end
+
+  defp put_cacerts(ssl_opts, url) do
+    case Keyword.has_key?(ssl_opts, :cacerts) || Keyword.has_key?(ssl_opts, :cacertfile) do
+      true -> ssl_opts
+      false -> put_default_cacerts(ssl_opts, url)
+    end
+  end
+
+  # Remove when Elixir 1.5 is no longer supported
+  if System.otp_release() == "24" do
+    defp put_default_cacerts(_ssl_opts, "https://" <> _rest) do
+      raise ArgumentError,
+            "HTTPS requests require :cacerts or :cacertfile in :ssl options."
+    end
+
+    defp put_default_cacerts(ssl_opts, _url), do: ssl_opts
   else
-    defp default_httpc_opts(_url), do: []
+    defp put_default_cacerts(ssl_opts, _url) do
+      Keyword.put(ssl_opts, :cacerts, :public_key.cacerts_get())
+    end
   end
 end
