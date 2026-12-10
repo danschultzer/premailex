@@ -542,6 +542,97 @@ defmodule Premailex.DOMTest do
              end) =~ "Pseudo-class :hover is not implemented. Ignoring."
     end
 
+    test "with :not pseudo-class selector", %{tree: tree} do
+      assert DOM.all(tree, "p:not(.intro)") == [
+               {"p", [], ["Second"]},
+               {"p", [], ["Outside div"]}
+             ]
+
+      assert DOM.all(tree, "a:not(.cta)") == [{"a", [{"href", "/"}], ["Link"]}]
+    end
+
+    test "with :not pseudo-class selector with combinator", %{tree: tree} do
+      assert DOM.all(tree, "p:not(div p)") == [{"p", [], ["Outside div"]}]
+    end
+
+    test "with :is pseudo-class selector", %{tree: tree} do
+      assert DOM.all(tree, ":is(p, a).cta") == [
+               {"a", [{"href", "/go"}, {"class", "cta"}], ["Link"]}
+             ]
+    end
+
+    test "with :where pseudo-class selector", %{tree: tree} do
+      assert DOM.all(tree, "p:where(.intro, :empty)") == [
+               {"p", [{"class", "intro featured"}, {"data-kind", "primary"}, {"data-x", "1"}],
+                ["First"]}
+             ]
+    end
+
+    test "with invalid :not selector list", %{tree: tree} do
+      assert capture_log(fn ->
+               assert DOM.all(tree, "p:not()") == []
+             end) =~ "Invalid selector list in :not(). Ignoring."
+    end
+
+    test "with :not selector list that can't be matched", %{tree: tree} do
+      assert capture_log(fn ->
+               assert DOM.all(tree, "a:not([href^='/go'])") == []
+               assert DOM.all(tree, "a:not([href!='/go'])") == []
+               assert DOM.all(tree, "a:not(:hover)") == []
+             end) =~ "Invalid selector list in :not(). Ignoring."
+    end
+
+    test "with :not selector list with invalid pseudo-class expression", %{tree: tree} do
+      assert capture_log(fn ->
+               assert DOM.all(tree, "p:not(:nth-child(foo))") == []
+             end) =~ "Invalid expression for :nth-child(foo). Ignoring."
+    end
+
+    test "with :not selector list with pseudo-class without expression", %{tree: tree} do
+      assert capture_log(fn ->
+               assert DOM.all(tree, "a:not(:is)") == []
+               assert DOM.all(tree, "a:not(:not)") == []
+             end) =~ "Invalid selector list in :not(). Ignoring."
+    end
+
+    test "with :not selector list with empty selector", %{tree: tree} do
+      assert capture_log(fn ->
+               assert DOM.all(tree, "p:not(, .intro)") == []
+               assert DOM.all(tree, "p:not(.absent, )") == []
+             end) =~ "Invalid selector list in :not(). Ignoring."
+    end
+
+    test "with :not selector list with column combinator", %{tree: tree} do
+      assert capture_log(fn ->
+               assert DOM.all(tree, "p:not(.intro || p)") == []
+             end) =~ "Invalid selector list in :not(). Ignoring."
+    end
+
+    test "with case insensitive pseudo-class name", %{tree: tree} do
+      assert DOM.all(tree, "p:NOT(.intro)") == DOM.all(tree, "p:not(.intro)")
+      assert DOM.all(tree, "p:IS(.intro)") == DOM.all(tree, "p:is(.intro)")
+    end
+
+    test "with selector list nested deeper than 16 levels", %{tree: tree} do
+      selector = Enum.reduce(1..17, "p", fn _, acc -> ":not(#{acc})" end)
+
+      assert capture_log(fn ->
+               assert DOM.all(tree, selector) == []
+             end) =~ "Invalid selector list in :not(). Ignoring."
+    end
+
+    test "with :is selector list with unsupported selector", %{tree: tree} do
+      assert DOM.all(tree, "a:is([href^='/go'], .cta)") == [
+               {"a", [{"href", "/go"}, {"class", "cta"}], ["Link"]}
+             ]
+    end
+
+    test "with nested :not selector", %{tree: tree} do
+      selector = Enum.reduce(1..8, "p", fn _, acc -> ":not(#{acc})" end)
+
+      assert DOM.all(tree, selector) == DOM.all(tree, "p")
+    end
+
     test "with descendant combinator selector", %{tree: tree} do
       assert DOM.all(tree, "div p") == [
                {"p", [{"class", "intro featured"}, {"data-kind", "primary"}, {"data-x", "1"}],

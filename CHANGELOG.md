@@ -6,6 +6,7 @@
 
 * `Premailex.to_text/2` and `Premailex.HTMLToPlainText.process/2` now accept `:links` option to style links as `:text` only, `:url` only or the default `:both`
 * `Premailex.to_text/2` and `Premailex.HTMLToPlainText.process/2` now accept `:line_length` option to set the target wrap width and length of horizontal rules
+* `Premailex.DOM` matches `:is()`, `:not()`, and `:where()`, with specificity taken from the selector list for `:is()` and `:not()`, and none for `:where()`. A `:not()` argument that cannot be evaluated drops the rule.
 
 ### Changes
 
