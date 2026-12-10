@@ -113,7 +113,7 @@ defmodule Premailex.HTTPAdapter.Httpc do
 
       other ->
         raise ArgumentError,
-              "expected `:verify` in `:ssl` options to be `:verify_peer`, got: #{inspect(other)}"
+              "expected :verify in :ssl options to be :verify_peer, got: #{inspect(other)}"
     end
   end
 

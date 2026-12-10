@@ -69,11 +69,11 @@ defmodule Premailex.HTTPAdapter.HttpcTest do
       httpc_opts = Keyword.put(@httpc_opts, :ssl, verify: :verify_none)
 
       assert_raise ArgumentError,
-                   "expected `:verify` in `:ssl` options to be `:verify_peer`, got: :verify_none",
+                   "expected :verify in :ssl options to be :verify_peer, got: :verify_none",
                    fn -> Httpc.request(:get, "https://localhost", nil, [], httpc_opts) end
 
       assert_raise ArgumentError,
-                   "expected `:verify` in `:ssl` options to be `:verify_peer`, got: :verify_none",
+                   "expected :verify in :ssl options to be :verify_peer, got: :verify_none",
                    fn -> Httpc.request(:get, "http://localhost", nil, [], httpc_opts) end
     end
 
