@@ -27,10 +27,14 @@ defmodule Premailex.HTMLToPlainTextTest do
       <h3>Heading 3</h3>
 
       <p><a href="http://example.com">Example link</a></p>
-      <p><a href="http://example.com">http://example.com</a></p>
-      <p><a href="http://example.com">HTTP://EXAMPLE.COM</a></p>
-      <p><a href="http://example.com"></a></p>
+      <p><a href=" http://example.com/identical">HTTP://EXAMPLE.COM/identical </a></p>
+      <p><a href="http://example.com/no-text"></a></p>
       <p><a>No href</a></p>
+      <p><a href=" ">Empty href</a></p>
+      <p><a href="mailto: someone@example.com">Email</a></p>
+      <p><a href="http://example.com?mailto:someone@example.com">Href with mailto query</a></p>
+      <a><img alt=""></a>
+
       <p><span>Test</span> some very long paragraph with <strong>bold</strong> and <i>italic</i> text, including an <a href="http://example.com">inline link</a>. This should break up on multiple lines.</p>
       <p><span>Test</span>   <strong>consecutive</strong> <i>tags</i>.</p>
 
@@ -164,11 +168,18 @@ defmodule Premailex.HTMLToPlainTextTest do
 
   Example link (http://example.com)
 
-  http://example.com
+  http://example.com/identical
 
-  http://example.com
+  http://example.com/no-text
 
   No href
+
+  Empty href
+
+  Email (someone@example.com)
+
+  Href with mailto query
+  (http://example.com?mailto:someone@example.com)
 
   Test some very long paragraph with bold and italic text,
   including an inline link (http://example.com). This should break
@@ -212,9 +223,37 @@ defmodule Premailex.HTMLToPlainTextTest do
   Component content
   """
 
-  describe "process/1" do
+  describe "process/2" do
     setup do
       {:ok, tree: Premailex.parse(@input)}
+    end
+
+    test "with invalid option" do
+      tree = Premailex.parse(@input)
+
+      assert_raise ArgumentError,
+                   ~r/unknown keys/,
+                   fn -> Premailex.HTMLToPlainText.process(tree, invalid: true) end
+    end
+
+    test "with invalid :line_length option" do
+      tree = Premailex.parse(@input)
+
+      assert_raise ArgumentError,
+                   "expected :line_length to be a positive integer, got: :invalid",
+                   fn -> Premailex.HTMLToPlainText.process(tree, line_length: :invalid) end
+
+      assert_raise ArgumentError,
+                   "expected :line_length to be a positive integer, got: 0",
+                   fn -> Premailex.HTMLToPlainText.process(tree, line_length: 0) end
+    end
+
+    test "with invalid :links option" do
+      tree = Premailex.parse(@input)
+
+      assert_raise ArgumentError,
+                   "expected :links to be one of [:both, :text, :url], got: :invalid",
+                   fn -> Premailex.HTMLToPlainText.process(tree, links: :invalid) end
     end
 
     test "with document fragment" do
@@ -225,6 +264,192 @@ defmodule Premailex.HTMLToPlainTextTest do
 
     test "with document", %{tree: tree} do
       assert Premailex.HTMLToPlainText.process(tree) == String.trim(@parsed)
+    end
+
+    test "with :line_length option" do
+      tree = Premailex.parse(@input)
+
+      expected =
+        """
+        *******
+        Heading
+        1
+        *******
+
+        *******
+        Heading
+        with
+        HTML
+        *******
+
+        -------
+        Heading
+        2
+        -------
+
+        Heading
+        3
+        -------
+
+        Example
+        link
+        (http://example.com)
+
+        http://example.com/identical
+
+        http://example.com/no-text
+
+        No
+        href
+
+        Empty
+        href
+
+        Email
+        (someone@example.com)
+
+        Href
+        with
+        mailto
+        query
+        (http://example.com?mailto:someone@example.com)
+
+        Test
+        some
+        very
+        long
+        paragraph
+        with
+        bold
+        and
+        italic
+        text,
+        including
+        an
+        inline
+        link
+        (http://example.com).
+        This
+        should
+        break
+        up
+        on
+        multiple
+        lines.
+
+        Test
+        consecutive
+        tags.
+
+        ---
+
+        Test
+        image
+
+        *
+        Item
+        1
+        *
+        Item
+        2
+        *
+        Item
+        3
+        1.
+        Item
+        1
+        2.
+        Item
+        2
+        3.
+        Item
+        3
+        HTML
+        entities:
+        & ©
+
+        Paragraph
+        with
+        space
+
+        Doesn't
+        break
+        URL:
+        http://www.example.com/this-is-a-very-long-uri-to-verify-that-wordwrap-breaks-will-not-break-this-url
+        Paranthesis
+        test
+        (http://www.example.com/this-is-a-very-long-uri-to-verify-that-wordwrap-breaks-will-not-break-this-url)
+
+        thead
+        key
+        thead
+        value
+        tbody
+        key
+        tbody
+        value
+        tfoot
+        key
+        tfoot
+        value
+        Header
+        key
+        Header
+        value
+        Key:
+        Value
+        Key
+        2:
+        Nested
+        key:
+        Value
+
+        Downlevel-revealed
+        comment
+
+        No
+        script
+
+        Component
+        title
+        ---------
+
+        Component
+        content\
+        """
+
+      assert Premailex.HTMLToPlainText.process(tree, line_length: 3) == expected
+    end
+
+    test "with :links option" do
+      tree = Premailex.parse(@input)
+
+      assert Premailex.HTMLToPlainText.process(tree, links: :text) =~
+               """
+               Example link
+
+               HTTP://EXAMPLE.COM/identical
+
+               No href
+
+               Empty href
+
+               Email
+
+               Href with mailto query
+               """
+
+      assert Premailex.HTMLToPlainText.process(tree, links: :url) =~ """
+             http://example.com
+
+             http://example.com/identical
+
+             http://example.com/no-text
+
+             someone@example.com
+
+             http://example.com?mailto:someone@example.com
+             """
     end
   end
 end

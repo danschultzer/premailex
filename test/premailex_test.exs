@@ -103,6 +103,25 @@ defmodule PremailexTest do
     end
   end
 
+  describe "to_text/2" do
+    test "with invalid option" do
+      assert_raise ArgumentError,
+                   ~r/unknown keys/,
+                   fn -> Premailex.to_text(@input, invalid: true) end
+    end
+
+    test "with `:line_length` option" do
+      assert Premailex.to_text("one<hr/>two lines", line_length: 3) == "one\n\n---\n\ntwo\nlines"
+    end
+
+    test "with `:links` option" do
+      tree =
+        Premailex.parse("<html><body><a href=\"http://example.com\">Example</a></body></html>")
+
+      assert Premailex.to_text(tree, links: :url) == "http://example.com"
+    end
+  end
+
   defp setup_external_css_endpoint(context) do
     context[:external_css_scheme] == :https && TestServer.HTTP.start!(scheme: :https)
     {status, body} = context[:external_css_response] || {200, @external_css_content}

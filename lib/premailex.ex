@@ -204,6 +204,8 @@ defmodule Premailex do
 
     * `:html_parser` - HTML parser to use (see `Premailex.HTMLParser`);
 
+  See `Premailex.HTMLToPlainText.process/2` for more options.
+
   ## Examples
 
       iex> Premailex.to_text(
@@ -216,7 +218,10 @@ defmodule Premailex do
   """
   @spec to_text(html() | html_tree(), Keyword.t()) :: String.t()
   def to_text(html_or_tree, options \\ []) do
-    options = Keyword.put_new_lazy(options, :html_parser, &html_parser/0)
+    options =
+      options
+      |> Keyword.put_new_lazy(:html_parser, &html_parser/0)
+      |> Keyword.validate!([:html_parser, :line_length, :links])
 
     do_to_text(html_or_tree, options)
   end
@@ -227,7 +232,9 @@ defmodule Premailex do
     |> do_to_text(options)
   end
 
-  defp do_to_text(tree, _options) do
-    Premailex.HTMLToPlainText.process(tree)
+  defp do_to_text(tree, options) do
+    options
+    |> Keyword.take([:line_length, :links])
+    |> then(&Premailex.HTMLToPlainText.process(tree, &1))
   end
 end
